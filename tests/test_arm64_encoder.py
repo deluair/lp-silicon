@@ -46,6 +46,7 @@ def _build_isa_sample(out_path: pathlib.Path) -> dict:
     asm.mrs_cntfrq(19)
     asm.mrs_cntvct(20)
     asm.csel(21, 19, 20, "lo")
+    asm.ubfx(22, 20, 52, 11)
 
     asm.stp_pre(FP, LR, SP, -16)
     asm.ldp_post(FP, LR, SP, 16)
@@ -106,6 +107,7 @@ def test_arm64_and_neon_encodings_valid(tmp_path: pathlib.Path) -> None:
         "cntfrq": r"^mrs\tx19, CNTFRQ_EL0$",
         "cntvct": r"^mrs\tx20, CNTVCT_EL0$",
         "csel": r"^csel\tx21, x19, x20, lo$",
+        "ubfx": r"^ubfx\tx22, x20, #52, #11$",
         "dup_2d": r"^dup\.2d\tv3, v0\[0\]$",
         "fmla_2d": r"^fmla\.2d\tv2, v1, v5$",
         "fmls_2d": r"^fmls\.2d\tv2, v1, v3$",

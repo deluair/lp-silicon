@@ -1,12 +1,19 @@
 /*
- * Matched clang -O3 -mcpu=native C baseline for lp-silicon (C2SLP001 binary format).
+ * Scalar-Reduction C (-O3 -mcpu=native) baseline for lp-silicon (C2SLP001 binary format).
  *
- * Implements the exact same algorithms as build/silicon_lp:
+ * Implements the exact same algorithms as build/silicon_lp with strict IEEE-754 left-to-right
+ * scalar accumulation in dot_f64 and HAC lag sums (no -ffast-math reassociation).
+ * For the matched 2-accumulator NEON SIMD C baseline, see baselines/c/lp_bench_simd.c.
+ *
+ * Algorithms:
  *   - Jorda (2005) Local Projections (LP-OLS) & Stock-Watson (2018) LP-IV
  *   - Incremental rank-1 Z'X downdate across horizons (or shared inverse on common sample)
  *   - Projected influence-score Newey-West Bartlett HAC (exact algebraic identity)
  *   - Montiel Olea-Plagborg-Moller (2021) lag-augmented EHW inference (hac_lag == 0)
  *   - Moving-block bootstrap with block-Gram sufficient statistics & XorShift64* PRNG
+ *
+ * Timer boundaries match silicon_lp: all buffers are allocated before clock_gettime(ts0)
+ * and freed after clock_gettime(ts1).
  */
 
 #include <fcntl.h>
@@ -24,6 +31,8 @@
 #define FLAG_DFK           2ULL
 #define FLAG_LPIV          4ULL
 #define FLAG_HAC_HORIZON   8ULL
+#define MAX_K              32U
+#define MAX_WS_BYTES       (1ULL << 40)
 
 static inline uint64_t xorshift64star_next(uint64_t *state) {
     uint64_t x = *state;
@@ -52,7 +61,7 @@ static int invert_matrix(const double *A, double *A_inv, double *aug, size_t K) 
                 piv = r;
             }
         }
-        if (maxv < 1e-15) {
+        if (!(maxv >= 1e-15)) {
             return -1;
         }
         if (piv != col) {
@@ -134,7 +143,8 @@ int main(int argc, char **argv) {
         close(fd);
         return 2;
     }
-    void *mapped = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    size_t file_size = (size_t)st.st_size;
+    void *mapped = mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (mapped == MAP_FAILED) {
         perror("mmap");
@@ -144,26 +154,71 @@ int main(int argc, char **argv) {
     const uint64_t *hdr = (const uint64_t *)mapped;
     if (memcmp(hdr, "C2SLP001", 8) != 0) {
         fprintf(stderr, "Invalid C2SLP001 magic\n");
+        munmap(mapped, file_size);
         return 4;
     }
-    size_t T = (size_t)hdr[1];
-    size_t K = (size_t)hdr[2];
-    size_t H = (size_t)hdr[3];
-    size_t hac_lag = (size_t)hdr[4];
+    uint64_t T_u64 = hdr[1];
+    uint64_t K_u64 = hdr[2];
+    uint64_t H_u64 = hdr[3];
+    uint64_t hac_lag_u64 = hdr[4];
     uint64_t flags = hdr[5];
-    size_t n_boot = (size_t)hdr[6];
-    size_t boot_block = (size_t)hdr[7];
+    uint64_t n_boot_u64 = hdr[6];
+    uint64_t boot_block_u64 = hdr[7];
 
     int common_sample = (flags & FLAG_COMMON_SAMPLE) != 0;
     int use_dfk = (flags & FLAG_DFK) != 0;
     int is_lpiv = (flags & FLAG_LPIV) != 0;
     int hac_horizon = (flags & FLAG_HAC_HORIZON) != 0;
 
+    /* Overflow-safe dimension & payload size validation */
+    if (K_u64 == 0 || K_u64 > MAX_K || H_u64 >= T_u64 || (T_u64 - H_u64) <= K_u64) {
+        munmap(mapped, file_size);
+        return 4;
+    }
+    size_t n_cols = (size_t)(1ULL + K_u64 + (is_lpiv ? 1ULL : 0ULL));
+    size_t avail_bytes = file_size - 64;
+    size_t max_stride = avail_bytes / (n_cols * sizeof(double));
+    if (T_u64 > (uint64_t)max_stride) {
+        munmap(mapped, file_size);
+        return 4;
+    }
+    size_t T = (size_t)T_u64;
+    size_t K = (size_t)K_u64;
+    size_t H = (size_t)H_u64;
+    size_t hac_lag = (size_t)hac_lag_u64;
+    size_t n_boot = (size_t)n_boot_u64;
+    size_t boot_block = (size_t)boot_block_u64;
+
     size_t T_stride = (T + 1) & ~((size_t)1);
+    if (T_stride > max_stride) {
+        munmap(mapped, file_size);
+        return 4;
+    }
+
+    int do_boot = (n_boot > 0 && boot_block >= 1);
+    size_t boot_Nc = T - H;
+    size_t boot_M = 0;
+    size_t boot_n_blk = 0;
+    size_t K2 = K * K;
+    size_t H1 = H + 1;
+    if (do_boot) {
+        if (boot_block > boot_Nc) {
+            munmap(mapped, file_size);
+            return 4;
+        }
+        boot_M = boot_Nc - boot_block + 1;
+        boot_n_blk = boot_Nc / boot_block;
+        if (boot_M > MAX_WS_BYTES / (K2 * sizeof(double)) ||
+            boot_M > MAX_WS_BYTES / (H1 * K * sizeof(double))) {
+            munmap(mapped, file_size);
+            return 4;
+        }
+    }
+
     const double *base = (const double *)((const uint8_t *)mapped + 64);
     const double *y = base;
-    const double *X_cols[32];
-    const double *Z_cols[32];
+    const double *X_cols[MAX_K];
+    const double *Z_cols[MAX_K];
     for (size_t j = 0; j < K; ++j) {
         X_cols[j] = base + (1 + j) * T_stride;
         Z_cols[j] = X_cols[j];
@@ -172,17 +227,54 @@ int main(int argc, char **argv) {
         Z_cols[0] = base + (1 + K) * T_stride;
     }
 
-    double *ZX_cur = (double *)calloc(K * K, sizeof(double));
-    double *ZX_inv = (double *)calloc(K * K, sizeof(double));
-    double *aug = (double *)calloc(2 * K * K, sizeof(double));
+    /* Reject non-finite (NaN / +/-Inf) input values before computation */
+    for (size_t c = 0; c < n_cols; ++c) {
+        const double *col = base + c * T_stride;
+        for (size_t t = 0; t < T; ++t) {
+            if (!isfinite(col[t])) {
+                munmap(mapped, file_size);
+                return 6;
+            }
+        }
+    }
+
+    /* Pre-allocate all working buffers before compute timer (matches silicon_lp) */
+    double *ZX_cur = (double *)calloc(K2, sizeof(double));
+    double *ZX_inv = (double *)calloc(K2, sizeof(double));
+    double *aug = (double *)calloc(2 * K2, sizeof(double));
     double *Zy = (double *)calloc(K, sizeof(double));
     double *beta = (double *)calloc(K, sizeof(double));
     double *u = (double *)calloc(T_stride, sizeof(double));
     double *w_proj = (double *)calloc(T_stride, sizeof(double));
     double *psi = (double *)calloc(T_stride, sizeof(double));
-    double *out_beta = (double *)calloc(H + 1, sizeof(double));
-    double *out_se = (double *)calloc(H + 1, sizeof(double));
-    size_t *out_n = (size_t *)calloc(H + 1, sizeof(size_t));
+    double *out_beta = (double *)calloc(H1, sizeof(double));
+    double *out_se = (double *)calloc(H1, sizeof(double));
+    size_t *out_n = (size_t *)calloc(H1, sizeof(size_t));
+    double *ZZ = is_lpiv ? (double *)calloc(K2, sizeof(double)) : NULL;
+    double *ZZ_inv = is_lpiv ? (double *)calloc(K2, sizeof(double)) : NULL;
+
+    double *B_ZX = NULL, *B_Zy = NULL, *ZX_b = NULL, *ZX_bi = NULL;
+    double *Zy_b = NULL, *sum_b = NULL, *sumsq_b = NULL;
+    double *boot_mean = NULL, *boot_se = NULL;
+    if (do_boot) {
+        B_ZX = (double *)calloc(boot_M * K2, sizeof(double));
+        B_Zy = (double *)calloc(boot_M * H1 * K, sizeof(double));
+        ZX_b = (double *)calloc(K2, sizeof(double));
+        ZX_bi = (double *)calloc(K2, sizeof(double));
+        Zy_b = (double *)calloc(H1 * K, sizeof(double));
+        sum_b = (double *)calloc(H1, sizeof(double));
+        sumsq_b = (double *)calloc(H1, sizeof(double));
+        boot_mean = (double *)calloc(H1, sizeof(double));
+        boot_se = (double *)calloc(H1, sizeof(double));
+    }
+
+    if (!ZX_cur || !ZX_inv || !aug || !Zy || !beta || !u || !w_proj || !psi ||
+        !out_beta || !out_se || !out_n || (is_lpiv && (!ZZ || !ZZ_inv)) ||
+        (do_boot && (!B_ZX || !B_Zy || !ZX_b || !ZX_bi || !Zy_b || !sum_b ||
+                     !sumsq_b || !boot_mean || !boot_se))) {
+        munmap(mapped, file_size);
+        return 3;
+    }
 
     struct timespec ts0, ts1;
     clock_gettime(CLOCK_UPTIME_RAW, &ts0);
@@ -192,8 +284,6 @@ int main(int argc, char **argv) {
     /* Optional First-Stage HAC-robust Effective F-statistic for LP-IV */
     double fs_fstat = 0.0;
     if (is_lpiv) {
-        double *ZZ = (double *)calloc(K * K, sizeof(double));
-        double *ZZ_inv = (double *)calloc(K * K, sizeof(double));
         for (size_t i = 0; i < K; ++i) {
             for (size_t j = i; j < K; ++j) {
                 double v = dot_f64(Z_cols[i], Z_cols[j], N0);
@@ -224,11 +314,7 @@ int main(int argc, char **argv) {
         }
         double dfk_s = use_dfk ? ((double)N0 / (double)(N0 - K)) : 1.0;
         double var_pi0 = compute_projected_hac_var(w_proj, u, psi, N0, hac_lag, dfk_s);
-        if (var_pi0 > 0.0) {
-            fs_fstat = (beta[0] * beta[0]) / var_pi0;
-        }
-        free(ZZ);
-        free(ZZ_inv);
+        fs_fstat = (beta[0] * beta[0]) / var_pi0;
     }
 
     /* Initial Gram matrix Z_0' X_0 */
@@ -305,25 +391,11 @@ int main(int argc, char **argv) {
     }
 
     /* Optional Moving-Block Bootstrap via Block-Gram Sufficient Statistics */
-    double *boot_mean = NULL;
-    double *boot_se = NULL;
-    if (n_boot > 0 && boot_block >= 1) {
-        size_t Nc = T - H;
+    size_t boot_valid = 0;
+    if (do_boot) {
         size_t b = boot_block;
-        size_t M = Nc - b + 1;
-        size_t n_blk = Nc / b;
-        size_t K2 = K * K;
-        size_t H1 = H + 1;
-
-        double *B_ZX = (double *)calloc(M * K2, sizeof(double));
-        double *B_Zy = (double *)calloc(M * H1 * K, sizeof(double));
-        double *ZX_b = (double *)calloc(K2, sizeof(double));
-        double *ZX_bi = (double *)calloc(K2, sizeof(double));
-        double *Zy_b = (double *)calloc(H1 * K, sizeof(double));
-        double *sum_b = (double *)calloc(H1, sizeof(double));
-        double *sumsq_b = (double *)calloc(H1, sizeof(double));
-        boot_mean = (double *)calloc(H1, sizeof(double));
-        boot_se = (double *)calloc(H1, sizeof(double));
+        size_t M = boot_M;
+        size_t n_blk = boot_n_blk;
 
         /* Block 0: t = 0 .. b-1 */
         for (size_t i = 0; i < K; ++i) {
@@ -377,6 +449,7 @@ int main(int argc, char **argv) {
                 for (size_t idx = 0; idx < H1 * K; ++idx) Zy_b[idx] += src_zy[idx];
             }
             if (invert_matrix(ZX_b, ZX_bi, aug, K) != 0) continue;
+            boot_valid += 1;
             for (size_t h = 0; h < H1; ++h) {
                 double bh = dot_f64(ZX_bi, Zy_b + h * K, K);
                 sum_b[h] += bh;
@@ -384,19 +457,21 @@ int main(int argc, char **argv) {
             }
         }
         for (size_t h = 0; h < H1; ++h) {
-            double mean = sum_b[h] / (double)n_boot;
-            double var = (sumsq_b[h] - (double)n_boot * mean * mean) / (double)(n_boot > 1 ? n_boot - 1 : 1);
-            if (var < 0.0) var = 0.0;
-            boot_mean[h] = mean;
-            boot_se[h] = sqrt(var);
+            if (boot_valid == 0) {
+                boot_mean[h] = NAN;
+                boot_se[h] = NAN;
+            } else if (boot_valid == 1) {
+                boot_mean[h] = sum_b[h];
+                boot_se[h] = NAN;
+            } else {
+                double mean = sum_b[h] / (double)boot_valid;
+                double var = (sumsq_b[h] - (double)boot_valid * mean * mean)
+                    / (double)(boot_valid - 1);
+                if (var < 0.0) var = 0.0;
+                boot_mean[h] = mean;
+                boot_se[h] = sqrt(var);
+            }
         }
-        free(B_ZX);
-        free(B_Zy);
-        free(ZX_b);
-        free(ZX_bi);
-        free(Zy_b);
-        free(sum_b);
-        free(sumsq_b);
     }
 
     clock_gettime(CLOCK_UPTIME_RAW, &ts1);
@@ -413,16 +488,26 @@ int main(int argc, char **argv) {
         printf("H_%zu_BETA=%.16e\n", h, out_beta[h]);
         printf("H_%zu_SE_HAC=%.16e\n", h, out_se[h]);
     }
-    if (n_boot > 0 && boot_mean && boot_se) {
+    if (do_boot) {
+        printf("BOOT_VALID=%zu\n", boot_valid);
         for (size_t h = 0; h <= H; ++h) {
             printf("H_%zu_BOOT_MEAN=%.16e\n", h, boot_mean[h]);
             printf("H_%zu_BOOT_SE=%.16e\n", h, boot_se[h]);
         }
-        free(boot_mean);
-        free(boot_se);
     }
     printf("COMPUTE_MS=%.16e\n", compute_ms);
 
+    free(B_ZX);
+    free(B_Zy);
+    free(ZX_b);
+    free(ZX_bi);
+    free(Zy_b);
+    free(sum_b);
+    free(sumsq_b);
+    free(boot_mean);
+    free(boot_se);
+    free(ZZ);
+    free(ZZ_inv);
     free(ZX_cur);
     free(ZX_inv);
     free(aug);
@@ -434,6 +519,6 @@ int main(int argc, char **argv) {
     free(out_beta);
     free(out_se);
     free(out_n);
-    munmap(mapped, (size_t)st.st_size);
+    munmap(mapped, file_size);
     return 0;
 }

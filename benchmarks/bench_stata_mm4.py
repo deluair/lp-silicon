@@ -76,12 +76,19 @@ def bench_stata(root: pathlib.Path, name: str, do_body: str, runs: int = 5) -> d
 def main() -> None:
     root = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path.cwd()
 
-    # Compile c_lp natively on this host if source is present
+    # Compile c_lp and c_lp_simd natively on this host if sources are present
     c_src = root / "lp_bench.c"
     c_bin = root / "c_lp"
     if c_src.is_file():
         subprocess.run(
             ["clang", "-O3", "-mcpu=native", "-lm", str(c_src), "-o", str(c_bin)],
+            check=True,
+        )
+    c_simd_src = root / "lp_bench_simd.c"
+    c_simd_bin = root / "c_lp_simd"
+    if c_simd_src.is_file():
+        subprocess.run(
+            ["clang", "-O3", "-mcpu=native", "-lm", str(c_simd_src), "-o", str(c_simd_bin)],
             check=True,
         )
 
@@ -266,9 +273,28 @@ display "BENCH_T=" %24.17g r(t1)
         "daily_10k_lp_ols_common": max_parity_err("DAILY", 48, sil_daily["output"]),
     }
 
+    cpu_brand = subprocess.check_output(
+        ["sysctl", "-n", "machdep.cpu.brand_string"], text=True
+    ).strip()
+    mem_gb = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()) // (
+        1024**3
+    )
+    ver_do = root / "stata_ver.do"
+    ver_do.write_text("about\nwhich lpirf\nwhich ivlpirf\n", encoding="utf-8")
+    subprocess.run([STATA, "-b", "do", str(ver_do)], cwd=root, check=True)
+    ver_log = (root / "stata_ver.log").read_text(encoding="utf-8", errors="replace")
+    m_st = re.search(r"(StataNow[^\n]+|Stata/\w+\s+[0-9.]+)", ver_log)
+    m_lp = re.search(r"lpirf\.ado[^\n]*\n\*\!\s*version\s+([0-9.]+)", ver_log)
+    m_iv = re.search(r"ivlpirf\.ado[^\n]*\n\*\!\s*version\s+([0-9.]+)", ver_log)
+    stata_ver_str = m_st.group(1).strip() if m_st else "Stata/SE"
+    if m_lp or m_iv:
+        lp_v = m_lp.group(1) if m_lp else "?"
+        iv_v = m_iv.group(1) if m_iv else "?"
+        stata_ver_str = f"{stata_ver_str} (lpirf {lp_v}, ivlpirf {iv_v})"
+
     res = {
-        "host": "Apple M4 (macOS arm64, 16 GB RAM)",
-        "stata_version": "StataNow/SE 19.5 (lpirf 1.0.2, ivlpirf 1.0.2)",
+        "host": f"{cpu_brand} (macOS arm64, {mem_gb} GB RAM)",
+        "stata_version": stata_ver_str,
         "benchmarks": {
             "quarterly_lp_common": {
                 "silicon_e2e_ms": sil_q_lp["e2e_median_ms"],

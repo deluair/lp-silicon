@@ -97,6 +97,7 @@ S_RNG_STATE = 328
 S_BOOT_M = 336
 S_BOOT_NBLK = 344
 S_BOOT_NC = 352
+S_BOOT_VALID = 360
 
 
 def _ld_s(asm: Arm64Asm, reg: int, off: int) -> None:
@@ -546,9 +547,9 @@ def _emit_projected_hac_var(asm: Arm64Asm) -> None:
     asm.b("_hac_lag_loop")
 
     asm.label("_hac_finish")
-    # Clamp var >= 0.0 and multiply by dfk_scale (d8)
+    # Clamp strictly negative var (< 0.0) to 0.0 while preserving NaN (pl = N==0)
     asm.fcmp_d_zero(9)
-    asm.b_cond("ge", "_hac_nonneg")
+    asm.b_cond("pl", "_hac_nonneg")
     asm.eor_v16b(9, 9, 9)
     asm.label("_hac_nonneg")
     asm.fmul_d(0, 9, 8)
@@ -578,11 +579,46 @@ def _emit_print_f64_17(asm: Arm64Asm) -> None:
     asm.add_f64_const("_pf17_1e16", 10_000_000_000_000_000.0)
     asm.add_f64_const("_pf17_1e_16", 1e-16)
     asm.add_rodata("_pf17_zero_str", b"0.0000000000000000e+00", align=4)
+    asm.add_rodata("_pf17_nan_str", b"nan", align=4)
+    asm.add_rodata("_pf17_inf_str", b"inf", align=4)
+    asm.add_rodata("_pf17_ninf_str", b"-inf", align=4)
 
     asm.label("_print_f64_17")
     asm.stp_pre(FP, LR, SP, -16)
     asm.sub_imm(SP, SP, 64)
 
+    # Non-finite guard: IEEE-754 exponent [62:52] == 0x7FF -> nan / inf / -inf
+    asm.fmov_x_d(9, 0)
+    asm.ubfx(10, 9, 52, 11)
+    asm.cmp_imm(10, 0x7FF)
+    asm.b_cond("ne", "_pf17_finite")
+    asm.lsl_imm(11, 9, 12)
+    asm.cbnz(11, "_pf17_is_nan")
+    asm.tbz(9, 63, "_pf17_is_pinf")
+    asm.movz(0, 1)
+    asm.adr(1, "_pf17_ninf_str")
+    asm.movz(2, 4)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b("_pf17_done")
+
+    asm.label("_pf17_is_pinf")
+    asm.movz(0, 1)
+    asm.adr(1, "_pf17_inf_str")
+    asm.movz(2, 3)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b("_pf17_done")
+
+    asm.label("_pf17_is_nan")
+    asm.movz(0, 1)
+    asm.adr(1, "_pf17_nan_str")
+    asm.movz(2, 3)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b("_pf17_done")
+
+    asm.label("_pf17_finite")
     # Zero fast path
     asm.fcmp_d_zero(0)
     asm.b_cond("ne", "_pf17_nonzero")
@@ -793,6 +829,7 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.add_rodata("_lit_bse_sfx", b"_BOOT_SE=", align=4)
     asm.add_f64_const("_c_one", 1.0)
     asm.add_f64_const("_c_thousand", 1000.0)
+    asm.add_f64_const("_c_nan", float("nan"))
 
     # ------------------------------------------------------------------
     # Entry Point: _start(argc=x0, argv=x1)
@@ -852,28 +889,57 @@ def build_lp_kernel() -> tuple[bytes, int]:
     emit_exit(asm, 4)
 
     asm.label("_dims_ok")
-    # T_stride = (T + 1) & ~1
-    asm.add_imm(9, 20, 1)
-    asm.lsr_imm(9, 9, 1)
-    asm.lsl_imm(9, 9, 1)
-    _st_s(asm, 9, S_T_STRIDE)
-
-    # Verify file size >= 64 + (1 + K + is_lpiv) * T_stride * 8
+    # Overflow-safe payload size check:
+    # n_cols = 1 + K + is_lpiv (in [2, 34])
+    # max_stride = (file_size - 64) / (n_cols * 8)
+    # Require T <= max_stride, then T_stride = (T + 1) & ~1 <= max_stride.
     asm.add_imm(10, 21, 1)  # 1 + K
     asm.tbz(24, 2, "_no_z_col")
     asm.add_imm(10, 10, 1)  # + 1 for z
     asm.label("_no_z_col")
-    asm.mul(10, 10, 9)
-    asm.lsl_imm(10, 10, 3)
-    asm.add_imm(10, 10, 64)
-    _ld_s(asm, 11, S_FILE_SIZE)
-    asm.cmp(11, 10)
-    asm.b_cond("hs", "_size_ok")
-    emit_exit(asm, 4)
+    asm.lsl_imm(11, 10, 3)  # n_cols * 8
+    _ld_s(asm, 12, S_FILE_SIZE)
+    asm.sub_imm(12, 12, 64)  # avail_bytes
+    asm.udiv(13, 12, 11)     # max_stride
+    asm.cmp(20, 13)
+    asm.b_cond("hi", "_bad_dims")
+    asm.add_imm(9, 20, 1)
+    asm.lsr_imm(9, 9, 1)
+    asm.lsl_imm(9, 9, 1)     # T_stride = (T + 1) & ~1
+    asm.cmp(9, 13)
+    asm.b_cond("hi", "_bad_dims")
+    _st_s(asm, 9, S_T_STRIDE)
 
     asm.label("_size_ok")
-    asm.add_imm(10, 19, 64)
-    _st_s(asm, 10, S_Y_PTR)
+    asm.add_imm(11, 19, 64)
+    _st_s(asm, 11, S_Y_PTR)
+
+    # Reject any non-finite (NaN / +/-Inf) input value in y, X, and optional z
+    asm.lsl_imm(12, 9, 3)  # col_bytes = T_stride * 8
+    asm.mov(14, 11)        # cur_col_ptr = y_ptr
+    asm.movz(13, 0)        # col idx = 0
+    asm.label("_val_col_loop")
+    asm.cmp(13, 10)
+    asm.b_cond("hs", "_val_done")
+    asm.movz(15, 0)        # t = 0
+    asm.label("_val_t_loop")
+    asm.cmp(15, 20)
+    asm.b_cond("hs", "_val_col_next")
+    asm.ldr_reg_lsl3(0, 14, 15)
+    asm.ubfx(1, 0, 52, 11)
+    asm.cmp_imm(1, 0x7FF)
+    asm.b_cond("eq", "_bad_nonfinite")
+    asm.add_imm(15, 15, 1)
+    asm.b("_val_t_loop")
+    asm.label("_val_col_next")
+    asm.add(14, 14, 12)
+    asm.add_imm(13, 13, 1)
+    asm.b("_val_col_loop")
+
+    asm.label("_bad_nonfinite")
+    emit_exit(asm, 6)
+
+    asm.label("_val_done")
 
     # ------------------------------------------------------------------
     # Plan single contiguous anonymous workspace (all 16-byte aligned)
@@ -942,15 +1008,23 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.udiv(14, 12, 26)  # n_blk = Nc / b
     _st_s(asm, 14, S_BOOT_NBLK)
 
-    # B_ZX: M * K * K * 8
+    # B_ZX: M * K * K * 8 (overflow-guarded against 1 TiB ceiling)
+    asm.mov_imm64(15, 1 << 40)
+    asm.udiv(15, 15, 10)
+    asm.cmp(13, 15)
+    asm.b_cond("hi", "_bad_dims")
     asm.mul(14, 13, 10)  # M * K^2 * 8
     _st_s(asm, 19, S_B_ZX)
     _emit_align16_add(asm, 19, 14)
 
-    # B_Zy: M * (H + 1) * K * 8
+    # B_Zy: M * (H + 1) * K * 8 (overflow-guarded against 1 TiB ceiling)
     asm.add_imm(14, 22, 1)  # H + 1
     asm.mul(14, 14, 21)     # (H + 1) * K
     asm.lsl_imm(14, 14, 3)  # (H + 1) * K * 8
+    asm.mov_imm64(15, 1 << 40)
+    asm.udiv(15, 15, 14)
+    asm.cmp(13, 15)
+    asm.b_cond("hi", "_bad_dims")
     asm.mul(15, 13, 14)     # M * (H + 1) * K * 8
     _st_s(asm, 19, S_B_ZY)
     asm.add_imm(15, 15, 15)
@@ -1156,13 +1230,9 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.mov(3, 23)
     _ld_s(asm, 4, S_HAC_LAG)
     asm.bl("_compute_hac_var")  # d0 = var_pi0
-    asm.eor_v16b(1, 1, 1)
-    asm.fcmp_d_zero(0)
-    asm.b_cond("le", "_fs_store")
     asm.ldr_d(2, 19, 0)  # pi_0
     asm.fmul_d(2, 2, 2)
-    asm.fdiv_d(1, 2, 0)  # F = pi_0^2 / var_pi0
-    asm.label("_fs_store")
+    asm.fdiv_d(1, 2, 0)  # F = pi_0^2 / var_pi0 (+inf if var==0 & pi0!=0; nan if 0/0)
     asm.fmov_x_d(9, 1)
     _st_s(asm, 9, S_FS_FSTAT)
 
@@ -1590,6 +1660,8 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.label("_boot_reps_start")
     asm.mov_imm64(9, 0x9E3779B97F4A7C15)
     _st_s(asm, 9, S_RNG_STATE)
+    asm.movz(9, 0)
+    _st_s(asm, 9, S_BOOT_VALID)
 
     asm.movz(24, 0)  # rep = 0
     asm.label("_boot_rep_loop")
@@ -1656,6 +1728,11 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.bl("_invert_matrix")
     asm.cbnz(0, "_boot_rep_next")
 
+    # Count non-singular replication
+    _ld_s(asm, 9, S_BOOT_VALID)
+    asm.add_imm(9, 9, 1)
+    _st_s(asm, 9, S_BOOT_VALID)
+
     # For h = 0 .. H: beta_h = dot(ZX_BI[0, :], ZY_B[h, :], K)
     _ld_s(asm, 19, S_ZX_BI)
     _ld_s(asm, 23, S_ZY_B)
@@ -1683,23 +1760,44 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.add_imm(24, 24, 1)
     asm.b("_boot_rep_loop")
 
-    # Finalize bootstrap mean & SE for h = 0 .. H
+    # Finalize bootstrap mean & SE for h = 0 .. H using valid non-singular draw count n_valid
     asm.label("_boot_finalize")
-    _ld_s(asm, 9, S_N_BOOT)
-    asm.ucvtf_d_x(3, 9)  # d3 = B
-    asm.cmp_imm(9, 1)
-    asm.b_cond("hi", "_boot_ddof1")
-    asm.ldr_d_lit(4, "_c_one")
-    asm.b("_boot_denom_ok")
-    asm.label("_boot_ddof1")
-    asm.sub_imm(10, 9, 1)
-    asm.ucvtf_d_x(4, 10)  # d4 = B - 1
-    asm.label("_boot_denom_ok")
-
+    _ld_s(asm, 9, S_BOOT_VALID)
     _ld_s(asm, 19, S_BOOT_SUM)
     _ld_s(asm, 23, S_BOOT_SQ)
     _ld_s(asm, 25, S_BOOT_MEAN)
     _ld_s(asm, 26, S_BOOT_SE)
+
+    asm.cbnz(9, "_boot_has_valid")
+    asm.ldr_d_lit(0, "_c_nan")
+    asm.movz(27, 0)
+    asm.label("_boot_all_nan_h")
+    asm.cmp(27, 22)
+    asm.b_cond("hi", "_stop_timer")
+    asm.str_d_reg_lsl3(0, 25, 27)
+    asm.str_d_reg_lsl3(0, 26, 27)
+    asm.add_imm(27, 27, 1)
+    asm.b("_boot_all_nan_h")
+
+    asm.label("_boot_has_valid")
+    asm.ucvtf_d_x(3, 9)  # d3 = n_valid
+    asm.cmp_imm(9, 1)
+    asm.b_cond("hi", "_boot_ddof1")
+    asm.ldr_d_lit(4, "_c_nan")
+    asm.movz(27, 0)
+    asm.label("_boot_one_valid_h")
+    asm.cmp(27, 22)
+    asm.b_cond("hi", "_stop_timer")
+    asm.ldr_d_reg_lsl3(0, 19, 27)
+    asm.str_d_reg_lsl3(0, 25, 27)
+    asm.str_d_reg_lsl3(4, 26, 27)
+    asm.add_imm(27, 27, 1)
+    asm.b("_boot_one_valid_h")
+
+    asm.label("_boot_ddof1")
+    asm.sub_imm(10, 9, 1)
+    asm.ucvtf_d_x(4, 10)  # d4 = n_valid - 1
+
     asm.movz(27, 0)
     asm.label("_boot_fin_h")
     asm.cmp(27, 22)
@@ -1709,10 +1807,10 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.str_d_reg_lsl3(1, 25, 27)
     asm.ldr_d_reg_lsl3(2, 23, 27)
     asm.fmul_d(5, 1, 1)
-    asm.fmsub_d(2, 3, 5, 2)  # sumsq - B * mean^2
-    asm.fdiv_d(2, 2, 4)      # / (B - 1)
+    asm.fmsub_d(2, 3, 5, 2)  # sumsq - n_valid * mean^2
+    asm.fdiv_d(2, 2, 4)      # / (n_valid - 1)
     asm.fcmp_d_zero(2)
-    asm.b_cond("ge", "_boot_var_pos")
+    asm.b_cond("pl", "_boot_var_pos")  # preserve NaN, clamp only < 0
     asm.eor_v16b(2, 2, 2)
     asm.label("_boot_var_pos")
     asm.fsqrt_d(2, 2)
@@ -1825,6 +1923,8 @@ def build_lp_kernel() -> tuple[bytes, int]:
     asm.cbz(9, "_print_ms")
     _ld_s(asm, 9, S_BOOT_BLOCK)
     asm.cbz(9, "_print_ms")
+    _ld_s(asm, 19, S_BOOT_VALID)
+    _emit_kv_u64(asm, "_k_bv", b"BOOT_VALID=", 19)
     asm.movz(25, 0)
     asm.label("_pr_b_loop")
     asm.cmp(25, 22)

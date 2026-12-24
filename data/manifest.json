@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "generated_utc": "2026-12-24T05:58:06Z",
+  "schema_version": 2,
+  "generated_utc": "2026-12-24T06:19:25Z",
   "source": {
     "provider": "Federal Reserve Economic Data (FRED), Federal Reserve Bank of St. Louis",
     "license": "Public data via unauthenticated FRED CSV download endpoint ($0.00)",
@@ -16,6 +16,124 @@
       "DTB3": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3",
       "NASDAQCOM": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=NASDAQCOM"
     },
+    "raw_csvs": {
+      "GDPC1": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GDPC1",
+        "cached_file": "data/raw/GDPC1.csv",
+        "size_bytes": 6548,
+        "sha256": "f7b5194e63855ae6fa2b9aa7283ada764d3f1437884ab89dbafca4e13f1e0f79",
+        "downloaded_utc": "2026-12-24T05:56:13Z",
+        "first_obs": "1947-01-01",
+        "last_obs": "2026-07-01",
+        "valid_obs": 319,
+        "missing_obs": 0
+      },
+      "CPIAUCSL": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL",
+        "cached_file": "data/raw/CPIAUCSL.csv",
+        "size_bytes": 17801,
+        "sha256": "4e5106a77e46ea483177288858343ee0d4d121dad1db846e6176d6ea50659080",
+        "downloaded_utc": "2026-12-24T05:56:11Z",
+        "first_obs": "1947-01-01",
+        "last_obs": "2026-11-01",
+        "valid_obs": 958,
+        "missing_obs": 1,
+        "missing_dates": [
+          "2025-10-01"
+        ]
+      },
+      "FEDFUNDS": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=FEDFUNDS",
+        "cached_file": "data/raw/FEDFUNDS.csv",
+        "size_bytes": 13991,
+        "sha256": "7e5e2231b51b81124cf04ec3b8bb9c0fa789fa61a18d0de72560683ab8c02849",
+        "downloaded_utc": "2026-12-24T05:56:11Z",
+        "first_obs": "1954-07-01",
+        "last_obs": "2026-11-01",
+        "valid_obs": 869,
+        "missing_obs": 0
+      },
+      "UNRATE": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE",
+        "cached_file": "data/raw/UNRATE.csv",
+        "size_bytes": 14241,
+        "sha256": "2e01edb288c3e74a52da35706133d763ec6b488b56d5edb51a0ef57fa01e7754",
+        "downloaded_utc": "2026-12-24T05:56:11Z",
+        "first_obs": "1948-01-01",
+        "last_obs": "2026-11-01",
+        "valid_obs": 946,
+        "missing_obs": 1,
+        "missing_dates": [
+          "2025-10-01"
+        ]
+      },
+      "TB3MS": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=TB3MS",
+        "cached_file": "data/raw/TB3MS.csv",
+        "size_bytes": 17897,
+        "sha256": "276cea746442ecdea400333337901c0c566676a3b8e1626db2f6700ab2932f91",
+        "downloaded_utc": "2026-12-24T05:56:13Z",
+        "first_obs": "1934-01-01",
+        "last_obs": "2026-11-01",
+        "valid_obs": 1115,
+        "missing_obs": 0
+      },
+      "DFF": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFF",
+        "cached_file": "data/raw/DFF.csv",
+        "size_bytes": 425403,
+        "sha256": "a2415f0c1ba37a4af4a3c7d4d0c05917bab39f0aa327e9b5cb626f4dfe17f691",
+        "downloaded_utc": "2026-12-24T05:56:12Z",
+        "first_obs": "1954-07-01",
+        "last_obs": "2026-12-22",
+        "valid_obs": 26473,
+        "missing_obs": 0
+      },
+      "DGS10": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+        "cached_file": "data/raw/DGS10.csv",
+        "size_bytes": 269835,
+        "sha256": "d9484ed287ccb69d4bbf7ea75ec59a8bbe8e2523ac850f29fda58ffcaffd89e4",
+        "downloaded_utc": "2026-12-24T05:56:11Z",
+        "first_obs": "1962-01-02",
+        "last_obs": "2026-12-22",
+        "valid_obs": 16228,
+        "missing_obs": 723
+      },
+      "DGS2": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2",
+        "cached_file": "data/raw/DGS2.csv",
+        "size_bytes": 210008,
+        "sha256": "6728ceac71db92ede79d8d12d5506700f80840b6e34bc5d53901dd4edce3b7bf",
+        "downloaded_utc": "2026-12-24T05:56:12Z",
+        "first_obs": "1976-06-01",
+        "last_obs": "2026-12-22",
+        "valid_obs": 12636,
+        "missing_obs": 555
+      },
+      "DTB3": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3",
+        "cached_file": "data/raw/DTB3.csv",
+        "size_bytes": 302121,
+        "sha256": "f7152541c16f76ff208c74ab162e93c6492c698dba2582a4aa54433df23b2fb5",
+        "downloaded_utc": "2026-12-24T05:56:13Z",
+        "first_obs": "1954-01-04",
+        "last_obs": "2026-12-22",
+        "valid_obs": 18234,
+        "missing_obs": 803
+      },
+      "NASDAQCOM": {
+        "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=NASDAQCOM",
+        "cached_file": "data/raw/NASDAQCOM.csv",
+        "size_bytes": 282152,
+        "sha256": "33cdd16a45a70e3aa0c37799ea1240304f4ca353d99529c84cf09d7edfb7193d",
+        "downloaded_utc": "2026-12-24T05:56:11Z",
+        "first_obs": "1971-02-05",
+        "last_obs": "2026-12-23",
+        "valid_obs": 14090,
+        "missing_obs": 487
+      }
+    },
     "quarterly_range": [
       "1959-01-01",
       "2026-07-01"
@@ -23,6 +141,11 @@
     "daily_range": [
       "1976-06-02",
       "2026-12-22"
+    ],
+    "data_notes": [
+      "In the cached FRED CSV vintage (2026-12-24), CPIAUCSL and UNRATE have blank observations for 2025-10-01. Resampling to quarterly means (.resample('QS').mean()) therefore averages the two non-blank months (2025-11 and 2025-12) into 2025Q4 for CPIAUCSL and UNRATE, while FEDFUNDS and TB3MS average all three months.",
+      "Raw CSVs under data/raw/ are gitignored; their exact SHA-256 hashes and download timestamps are recorded in source.raw_csvs. Because FRED revises macroeconomic series over time, a fresh download without the cached CSVs may yield different binary hashes.",
+      "Moving-block bootstrap always operates on the common sample Nc = T - H using floor(Nc / b) whole blocks: 30x8 = 240 resampled observations from Nc = 247 quarterly positions (fred_macro_lp_boot.bin) and 629x20 = 12,580 resampled observations from Nc = 12,597 daily positions (fred_daily_lp_boot.bin)."
     ]
   },
   "files": [
@@ -108,7 +231,9 @@
       "flags": 1,
       "n_boot": 1000,
       "boot_block": 8,
-      "description": "US Quarterly FRED Macro LP-OLS with 1,000-draw Moving-Block Bootstrap (block=8 quarters, h=0..20)"
+      "boot_common_n": 247,
+      "boot_effective_n": 240,
+      "description": "US Quarterly FRED Macro LP-OLS with 1,000-draw Moving-Block Bootstrap (common sample Nc=247, whole-block length 30x8=240 obs, h=0..20)"
     },
     {
       "file": "data/fred_daily_lp_10k.bin",
@@ -150,7 +275,9 @@
       "flags": 1,
       "n_boot": 1000,
       "boot_block": 20,
-      "description": "High-Frequency FRED Daily Panel (12617 trading days) with 1,000 Moving-Block Bootstrap draws (block=20 trading days, H=20 horizons = 21,000 regressions)"
+      "boot_common_n": 12597,
+      "boot_effective_n": 12580,
+      "description": "High-Frequency FRED Daily Panel (12617 trading days) with 1,000 Moving-Block Bootstrap draws (common sample Nc=12597, whole-block length 629x20=12580 obs, H=20 horizons = 21,000 regressions)"
     }
   ]
 }

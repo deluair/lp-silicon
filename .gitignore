@@ -9,3 +9,4 @@ data/raw/
 data/*.dta
 *.log
 .DS_Store
+uv.lock

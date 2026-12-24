@@ -18,15 +18,16 @@ if (( BIN_SIZE > 32768 )); then
     echo "ERROR: build/silicon_lp is ${BIN_SIZE} bytes (> 32768 bytes)." >&2
     exit 1
 fi
-NM_OUT=$(nm -u build/silicon_lp 2>/dev/null || true)
+NM_OUT=$(nm -u build/silicon_lp)
 if [[ -n "$NM_OUT" ]]; then
     echo "ERROR: build/silicon_lp has undefined symbols: $NM_OUT" >&2
     exit 1
 fi
 codesign -vvv build/silicon_lp >/dev/null 2>&1
 
-echo "[3/6] Compiling matched clang -O3 -mcpu=native baseline build/c_lp..."
-clang -O3 -mcpu=native -lm baselines/c/lp_bench.c -o build/c_lp
+echo "[3/6] Compiling Scalar-Reduction C (build/c_lp) and Matched NEON SIMD C (build/c_lp_simd)..."
+clang -O3 -mcpu=native -Wall -Wextra -lm baselines/c/lp_bench.c -o build/c_lp
+clang -O3 -mcpu=native -Wall -Wextra -lm baselines/c/lp_bench_simd.c -o build/c_lp_simd
 
 echo "[4/6] Running ruff check..."
 uvx ruff check silicon/ baselines/python/ benchmarks/ scripts/ tests/

@@ -47,27 +47,46 @@ QUARTERLY_SERIES = ["GDPC1", "CPIAUCSL", "FEDFUNDS", "UNRATE", "TB3MS"]
 DAILY_SERIES = ["DFF", "DGS10", "DGS2", "DTB3", "NASDAQCOM"]
 
 
-def fetch_fred_series(series_id: str) -> pd.Series:
-    """Download public FRED CSV (cached in data/raw/<series>.csv) and return numeric Series."""
+def fetch_fred_series(series_id: str) -> tuple[pd.Series, dict]:
+    """Download public FRED CSV (cached in data/raw/<series>.csv) and return (Series, metadata)."""
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     cache_path = RAW_DIR / f"{series_id}.csv"
+    url = FRED_URL.format(series=series_id)
     if cache_path.is_file() and cache_path.stat().st_size > 100:
         raw_bytes = cache_path.read_bytes()
     else:
-        url = FRED_URL.format(series=series_id)
         subprocess.run(
             ["curl", "-sSL", "--retry", "3", "--max-time", "30", url, "-o", str(cache_path)],
             check=True,
         )
         raw_bytes = cache_path.read_bytes()
+    mtime_utc = dt.datetime.fromtimestamp(cache_path.stat().st_mtime, tz=dt.UTC).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     df = pd.read_csv(io.BytesIO(raw_bytes))
     date_col = df.columns[0]
     val_col = df.columns[1]
+    raw_dates = df[date_col].astype(str)
+    vals = pd.to_numeric(df[val_col], errors="coerce")
+    miss_dates = raw_dates[vals.isna()].tolist()
     df[date_col] = pd.to_datetime(df[date_col])
-    df[val_col] = pd.to_numeric(df[val_col], errors="coerce")
+    df[val_col] = vals
     s = df.set_index(date_col)[val_col].dropna().sort_index()
     s.name = series_id
-    return s
+    meta: dict = {
+        "url": url,
+        "cached_file": f"data/raw/{series_id}.csv",
+        "size_bytes": len(raw_bytes),
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "downloaded_utc": mtime_utc,
+        "first_obs": s.index[0].strftime("%Y-%m-%d"),
+        "last_obs": s.index[-1].strftime("%Y-%m-%d"),
+        "valid_obs": int(len(s)),
+        "missing_obs": int(len(miss_dates)),
+    }
+    if 0 < len(miss_dates) <= 10:
+        meta["missing_dates"] = miss_dates
+    return s, meta
 
 
 def write_c2slp001(
@@ -182,7 +201,10 @@ def main() -> None:
     fetched_at = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     print("Fetching real FRED quarterly macro series...")
-    q_raw = {s: fetch_fred_series(s) for s in QUARTERLY_SERIES}
+    raw_csv_meta: dict[str, dict] = {}
+    q_raw: dict[str, pd.Series] = {}
+    for s in QUARTERLY_SERIES:
+        q_raw[s], raw_csv_meta[s] = fetch_fred_series(s)
     q_frame = pd.DataFrame(
         {
             "gdpc1": q_raw["GDPC1"].resample("QS").mean(),
@@ -313,14 +335,19 @@ def main() -> None:
         n_boot=1000,
         boot_block=8,
     )
+    e["boot_common_n"] = int(len(y_gdp) - 20)
+    e["boot_effective_n"] = int(((len(y_gdp) - 20) // 8) * 8)
     e["description"] = (
-        "US Quarterly FRED Macro LP-OLS with 1,000-draw Moving-Block Bootstrap (block=8 quarters, h=0..20)"
+        "US Quarterly FRED Macro LP-OLS with 1,000-draw Moving-Block Bootstrap "
+        "(common sample Nc=247, whole-block length 30x8=240 obs, h=0..20)"
     )
     manifest_files.append(e)
 
     # 2. High-Frequency Real FRED Daily Macro-Financial Scale Benchmark (~12.6k trading days)
     print("Fetching real FRED daily macro-financial series...")
-    d_raw = {s: fetch_fred_series(s) for s in DAILY_SERIES}
+    d_raw: dict[str, pd.Series] = {}
+    for s in DAILY_SERIES:
+        d_raw[s], raw_csv_meta[s] = fetch_fred_series(s)
     d_frame = pd.DataFrame(
         {
             "dff": d_raw["DFF"],
@@ -393,14 +420,17 @@ def main() -> None:
         n_boot=1000,
         boot_block=20,
     )
+    e["boot_common_n"] = int(len(y_d) - 20)
+    e["boot_effective_n"] = int(((len(y_d) - 20) // 20) * 20)
     e["description"] = (
         f"High-Frequency FRED Daily Panel ({len(y_d)} trading days) with 1,000 Moving-Block Bootstrap "
-        "draws (block=20 trading days, H=20 horizons = 21,000 regressions)"
+        f"draws (common sample Nc={len(y_d) - 20}, whole-block length "
+        f"{(len(y_d) - 20) // 20}x20={((len(y_d) - 20) // 20) * 20} obs, H=20 horizons = 21,000 regressions)"
     )
     manifest_files.append(e)
 
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_utc": fetched_at,
         "source": {
             "provider": "Federal Reserve Economic Data (FRED), Federal Reserve Bank of St. Louis",
@@ -409,6 +439,7 @@ def main() -> None:
                 s: FRED_URL.format(series=s)
                 for s in QUARTERLY_SERIES + DAILY_SERIES
             },
+            "raw_csvs": raw_csv_meta,
             "quarterly_range": [
                 q_frame.index[0].strftime("%Y-%m-%d"),
                 q_frame.index[-1].strftime("%Y-%m-%d"),
@@ -416,6 +447,26 @@ def main() -> None:
             "daily_range": [
                 d_frame.index[0].strftime("%Y-%m-%d"),
                 d_frame.index[-1].strftime("%Y-%m-%d"),
+            ],
+            "data_notes": [
+                (
+                    "In the cached FRED CSV vintage (2026-12-24), CPIAUCSL and UNRATE have blank "
+                    "observations for 2025-10-01. Resampling to quarterly means (.resample('QS').mean()) "
+                    "therefore averages the two non-blank months (2025-11 and 2025-12) into 2025Q4 for "
+                    "CPIAUCSL and UNRATE, while FEDFUNDS and TB3MS average all three months."
+                ),
+                (
+                    "Raw CSVs under data/raw/ are gitignored; their exact SHA-256 hashes and download "
+                    "timestamps are recorded in source.raw_csvs. Because FRED revises macroeconomic "
+                    "series over time, a fresh download without the cached CSVs may yield different "
+                    "binary hashes."
+                ),
+                (
+                    "Moving-block bootstrap always operates on the common sample Nc = T - H using "
+                    "floor(Nc / b) whole blocks: 30x8 = 240 resampled observations from Nc = 247 "
+                    "quarterly positions (fred_macro_lp_boot.bin) and 629x20 = 12,580 resampled "
+                    "observations from Nc = 12,597 daily positions (fred_daily_lp_boot.bin)."
+                ),
             ],
         },
         "files": manifest_files,

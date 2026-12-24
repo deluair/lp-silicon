@@ -5,7 +5,7 @@ description = "Jordà (2005) Local Projections & Stock-Watson (2018) LP-IV in Pu
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Md Deluair Hossen", email = "dulal1986@gmail.com" }]
+authors = [{ name = "Md Deluair Hossen", email = "deluair@users.noreply.github.com" }]
 # Core silicon emitter uses Python stdlib ONLY (zero dependencies).
 dependencies = []
 

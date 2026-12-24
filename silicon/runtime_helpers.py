@@ -48,7 +48,7 @@ def emit_write_literal(asm: Arm64Asm, label: str, text: bytes) -> None:
 def emit_mmap_anon(asm: Arm64Asm, size_reg: int, dst_reg: int) -> None:
     """Allocate anonymous RW virtual memory directly from XNU via SYS_mmap (no malloc!).
 
-    Clobbers x0-x5, x16. Result pointer placed in dst_reg.
+    Clobbers x0-x5, x16. On failure exits cleanly with code 3. Result pointer placed in dst_reg.
     """
     asm.movz(0, 0)  # addr = NULL
     if size_reg != 1:
@@ -59,6 +59,10 @@ def emit_mmap_anon(asm: Arm64Asm, size_reg: int, dst_reg: int) -> None:
     asm.movz(5, 0)  # offset = 0
     asm.movz(16, SYS_MMAP)
     asm.svc(0x80)
+    ok_lbl = f"_mmap_anon_ok_{asm.pc_offset}"
+    asm.b_cond("cc", ok_lbl)
+    emit_exit(asm, 3)
+    asm.label(ok_lbl)
     if dst_reg != 0:
         asm.mov(dst_reg, 0)
 
@@ -109,13 +113,53 @@ def emit_print_f64_subroutine(asm: Arm64Asm, fn_label: str = "_print_f64") -> No
     """
     scale_lbl = f"{fn_label}_scale1e9"
     half_lbl = f"{fn_label}_half"
+    nan_lbl = f"{fn_label}_nan_str"
+    inf_lbl = f"{fn_label}_inf_str"
+    ninf_lbl = f"{fn_label}_ninf_str"
     asm.add_f64_const(scale_lbl, 1_000_000_000.0)
     asm.add_f64_const(half_lbl, 0.5)
+    asm.add_rodata(nan_lbl, b"nan", align=4)
+    asm.add_rodata(inf_lbl, b"inf", align=4)
+    asm.add_rodata(ninf_lbl, b"-inf", align=4)
 
     asm.label(fn_label)
     asm.stp_pre(FP, LR, SP, -16)
     asm.sub_imm(SP, SP, 64)  # 64-byte stack string buffer at SP
 
+    # Non-finite guard: IEEE-754 exponent [62:52] == 0x7FF -> nan / inf / -inf
+    finite_lbl = f"{fn_label}_finite"
+    is_nan_lbl = f"{fn_label}_is_nan"
+    is_pinf_lbl = f"{fn_label}_is_pinf"
+    done_lbl = f"{fn_label}_done"
+    asm.fmov_x_d(9, 0)
+    asm.ubfx(10, 9, 52, 11)
+    asm.cmp_imm(10, 0x7FF)
+    asm.b_cond("ne", finite_lbl)
+    asm.lsl_imm(11, 9, 12)
+    asm.cbnz(11, is_nan_lbl)
+    asm.tbz(9, 63, is_pinf_lbl)
+    asm.movz(0, 1)
+    asm.adr(1, ninf_lbl)
+    asm.movz(2, 4)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b(done_lbl)
+    asm.label(is_pinf_lbl)
+    asm.movz(0, 1)
+    asm.adr(1, inf_lbl)
+    asm.movz(2, 3)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b(done_lbl)
+    asm.label(is_nan_lbl)
+    asm.movz(0, 1)
+    asm.adr(1, nan_lbl)
+    asm.movz(2, 3)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b(done_lbl)
+
+    asm.label(finite_lbl)
     # Handle sign: if d0 < 0, set x9 = 1 and negate d0
     asm.movz(9, 0)
     asm.fcmp_d_zero(0)
@@ -185,6 +229,7 @@ def emit_print_f64_subroutine(asm: Arm64Asm, fn_label: str = "_print_f64") -> No
     asm.movz(16, SYS_WRITE)
     asm.svc(0x80)
 
+    asm.label(done_lbl)
     asm.add_imm(SP, SP, 64)
     asm.ldp_post(FP, LR, SP, 16)
     asm.ret()

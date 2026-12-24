@@ -106,7 +106,12 @@ def run_statsmodels_lp(path: pathlib.Path) -> dict[str, float | int]:
             fs_res = fs_model.fit(cov_type="HAC", cov_kwds={"maxlags": hac_lag, "use_correction": use_dfk})
         else:
             fs_res = fs_model.fit(cov_type="HC1" if use_dfk else "HC0")
-        out["FS_FSTAT"] = float((fs_res.params[0] / fs_res.bse[0]) ** 2)
+        pi0 = float(fs_res.params[0])
+        se0 = float(fs_res.bse[0])
+        if se0 == 0.0:
+            out["FS_FSTAT"] = float("inf") if pi0 != 0.0 else float("nan")
+        else:
+            out["FS_FSTAT"] = float((pi0 / se0) ** 2)
 
     for h in range(H + 1):
         Nh = (T - H) if common_sample else (T - h)
@@ -137,11 +142,11 @@ def run_statsmodels_lp(path: pathlib.Path) -> dict[str, float | int]:
         rng = 0x9E3779B97F4A7C15
         mask64 = (1 << 64) - 1
         mult = 0x2545F4914F6CDD1D
-        draws = np.zeros((n_boot, H + 1), dtype=np.float64)
+        valid_draws: list[np.ndarray] = []
         Yc = np.column_stack([y[h : h + Nc] for h in range(H + 1)])
         Xc = X[:Nc]
         Zc = Z[:Nc]
-        for rep in range(n_boot):
+        for _ in range(n_boot):
             idx = np.empty(n_blk * b, dtype=np.int64)
             for q in range(n_blk):
                 rng ^= (rng >> 12) & mask64
@@ -152,11 +157,25 @@ def run_statsmodels_lp(path: pathlib.Path) -> dict[str, float | int]:
             Xb = Xc[idx]
             Zb = Zc[idx]
             Yb = Yc[idx]
-            B = np.linalg.solve(Zb.T @ Xb, Zb.T @ Yb)
-            draws[rep, :] = B[0, :]
-        for h in range(H + 1):
-            out[f"H_{h}_BOOT_MEAN"] = float(np.mean(draws[:, h]))
-            out[f"H_{h}_BOOT_SE"] = float(np.std(draws[:, h], ddof=1 if n_boot > 1 else 0))
+            gram = Zb.T @ Xb
+            try:
+                B = np.linalg.solve(gram, Zb.T @ Yb)
+            except np.linalg.LinAlgError:
+                continue
+            valid_draws.append(B[0, :])
+        n_valid = len(valid_draws)
+        out["BOOT_VALID"] = n_valid
+        if n_valid == 0:
+            for h in range(H + 1):
+                out[f"H_{h}_BOOT_MEAN"] = float("nan")
+                out[f"H_{h}_BOOT_SE"] = float("nan")
+        else:
+            draws = np.vstack(valid_draws)
+            for h in range(H + 1):
+                out[f"H_{h}_BOOT_MEAN"] = float(np.mean(draws[:, h]))
+                out[f"H_{h}_BOOT_SE"] = (
+                    float(np.std(draws[:, h], ddof=1)) if n_valid > 1 else float("nan")
+                )
 
     out["COMPUTE_MS"] = (time.perf_counter() - t0) * 1e3
     return out
