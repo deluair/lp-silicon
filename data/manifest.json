@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-24T05:58:06Z",
+  "source": {
+    "provider": "Federal Reserve Economic Data (FRED), Federal Reserve Bank of St. Louis",
+    "license": "Public data via unauthenticated FRED CSV download endpoint ($0.00)",
+    "urls": {
+      "GDPC1": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GDPC1",
+      "CPIAUCSL": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL",
+      "FEDFUNDS": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=FEDFUNDS",
+      "UNRATE": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE",
+      "TB3MS": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=TB3MS",
+      "DFF": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFF",
+      "DGS10": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+      "DGS2": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2",
+      "DTB3": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3",
+      "NASDAQCOM": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=NASDAQCOM"
+    },
+    "quarterly_range": [
+      "1959-01-01",
+      "2026-07-01"
+    ],
+    "daily_range": [
+      "1976-06-02",
+      "2026-12-22"
+    ]
+  },
+  "files": [
+    {
+      "file": "data/fred_macro_lp_gdp.bin",
+      "size_bytes": 40800,
+      "sha256": "3915bde3fa2b347d16f4ab3b10fbbe6552f5a1c28606add0a1468c9dcb219157",
+      "T": 267,
+      "T_stride": 268,
+      "K": 18,
+      "H": 20,
+      "hac_lag": 8,
+      "flags": 0,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "US Quarterly FRED Macro LP-OLS: Annualized Real GDP Growth (400*dln GDPC1) response to FEDFUNDS, p=4 lags, h=0..20, horizon-specific sample (incremental X'X downdate), Newey-West HAC L=8"
+    },
+    {
+      "file": "data/fred_macro_lp_cpi.bin",
+      "size_bytes": 40800,
+      "sha256": "b1ac4d25e21cff43abce122f24541bfa7295c4790361c7d459f1a33817104196",
+      "T": 267,
+      "T_stride": 268,
+      "K": 18,
+      "H": 20,
+      "hac_lag": 8,
+      "flags": 0,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "US Quarterly FRED Macro LP-OLS: Annualized CPI Inflation (400*dln CPIAUCSL) response to FEDFUNDS, p=4 lags, h=0..20, horizon-specific sample, Newey-West HAC L=8"
+    },
+    {
+      "file": "data/fred_macro_lp_common.bin",
+      "size_bytes": 40800,
+      "sha256": "816382b4b9af400a1066930c898de2c191181a59be1ff975658547d42e06f01d",
+      "T": 267,
+      "T_stride": 268,
+      "K": 18,
+      "H": 20,
+      "hac_lag": 8,
+      "flags": 1,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "US Quarterly FRED Macro LP-OLS common-sample oracle matching StataNow SE lpirf (p=4 lags, h=0..20, Newey-West HAC L=8, asymptotic)"
+    },
+    {
+      "file": "data/fred_macro_lp_lagaug.bin",
+      "size_bytes": 49008,
+      "sha256": "d5a93dc03f85c2d790ddf61977741e2b3cff374bb9aab43f10a4ee265207c54a",
+      "T": 266,
+      "T_stride": 266,
+      "K": 22,
+      "H": 20,
+      "hac_lag": 0,
+      "flags": 1,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "Montiel Olea-Plagborg-Moller (2021) lag-augmented LP-OLS (p+1=5 lags, L=0 EHW robust) matching StataNow SE lpirf ..., adjust vce(robust)"
+    },
+    {
+      "file": "data/fred_macro_lpiv.bin",
+      "size_bytes": 42944,
+      "sha256": "63f0b73aa1a778b442ec1b9f140ec73665ca574d7f5e92a39731103776146e54",
+      "T": 267,
+      "T_stride": 268,
+      "K": 18,
+      "H": 20,
+      "hac_lag": 8,
+      "flags": 5,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "Stock-Watson (2018) LP-IV numerical parity fixture (FEDFUNDS instrumented by TB3MS, not a causal identification claim) matching StataNow SE ivlpirf"
+    },
+    {
+      "file": "data/fred_macro_lp_boot.bin",
+      "size_bytes": 40800,
+      "sha256": "3f9d933f28fdb9e7547ddbbd9ee132321119aedad5060ac4a4350f23dc5de3fb",
+      "T": 267,
+      "T_stride": 268,
+      "K": 18,
+      "H": 20,
+      "hac_lag": 8,
+      "flags": 1,
+      "n_boot": 1000,
+      "boot_block": 8,
+      "description": "US Quarterly FRED Macro LP-OLS with 1,000-draw Moving-Block Bootstrap (block=8 quarters, h=0..20)"
+    },
+    {
+      "file": "data/fred_daily_lp_10k.bin",
+      "size_bytes": 1918000,
+      "sha256": "a2f6931f110385e96b5a68e953ebd587b6fd155586ec21a4a24fc40612cca483",
+      "T": 12617,
+      "T_stride": 12618,
+      "K": 18,
+      "H": 48,
+      "hac_lag": 12,
+      "flags": 0,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "High-Frequency FRED Daily Scale Panel (12617 trading days, 1976-2026): DGS10 response to DGS2 with 4 lags of DGS10/DGS2/DFF/NASDAQ daily return, H=48 horizons, HAC L=12"
+    },
+    {
+      "file": "data/fred_daily_lp_10k_common.bin",
+      "size_bytes": 1918000,
+      "sha256": "bb84840c0be38153f2fb4e69076f5ec523746687d8e0a1b231cf0bd2e90b2c8d",
+      "T": 12617,
+      "T_stride": 12618,
+      "K": 18,
+      "H": 48,
+      "hac_lag": 12,
+      "flags": 1,
+      "n_boot": 0,
+      "boot_block": 8,
+      "description": "High-Frequency FRED Daily Scale Panel (12617 trading days, common sample) for exact apples-to-apples StataNow SE lpirf H=48 benchmark"
+    },
+    {
+      "file": "data/fred_daily_lp_boot.bin",
+      "size_bytes": 1918000,
+      "sha256": "75a6bcd970e6e253b9ae12664c65011c4c1bf4bd30e3521eda29d55c1448a257",
+      "T": 12617,
+      "T_stride": 12618,
+      "K": 18,
+      "H": 20,
+      "hac_lag": 12,
+      "flags": 1,
+      "n_boot": 1000,
+      "boot_block": 20,
+      "description": "High-Frequency FRED Daily Panel (12617 trading days) with 1,000 Moving-Block Bootstrap draws (block=20 trading days, H=20 horizons = 21,000 regressions)"
+    }
+  ]
+}

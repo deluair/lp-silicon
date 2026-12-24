@@ -1,0 +1,167 @@
+{
+  "host": "Apple M5",
+  "workloads": {
+    "quarterly_lp_gdp": {
+      "dataset": "data/fred_macro_lp_gdp.bin",
+      "silicon": {
+        "e2e_median_ms": 2.1046249894425273,
+        "compute_median_ms": 0.12625,
+        "peak_rss_mib": 1.4375,
+        "runs": 25
+      },
+      "c_o3": {
+        "e2e_median_ms": 1.9187500001862645,
+        "compute_median_ms": 0.159084,
+        "peak_rss_mib": 1.4375,
+        "runs": 25
+      },
+      "statsmodels": {
+        "e2e_median_ms": 687.441874993965,
+        "compute_median_ms": 4.086417000507936,
+        "peak_rss_mib": 169.296875,
+        "runs": 10
+      }
+    },
+    "quarterly_lp_common": {
+      "dataset": "data/fred_macro_lp_common.bin",
+      "silicon": {
+        "e2e_median_ms": 1.9347920024301857,
+        "compute_median_ms": 0.06341666666666666,
+        "peak_rss_mib": 1.4375,
+        "runs": 25
+      },
+      "c_o3": {
+        "e2e_median_ms": 1.8701250082813203,
+        "compute_median_ms": 0.08,
+        "peak_rss_mib": 1.4375,
+        "runs": 25
+      },
+      "statsmodels": {
+        "e2e_median_ms": 602.4442089837976,
+        "compute_median_ms": 4.04549999802839,
+        "peak_rss_mib": 169.484375,
+        "runs": 10
+      }
+    },
+    "quarterly_lp_lagaug": {
+      "dataset": "data/fred_macro_lp_lagaug.bin",
+      "silicon": {
+        "e2e_median_ms": 1.8733750039245933,
+        "compute_median_ms": 0.060625,
+        "peak_rss_mib": 1.421875,
+        "runs": 25
+      },
+      "c_o3": {
+        "e2e_median_ms": 1.7687499930616468,
+        "compute_median_ms": 0.07675,
+        "peak_rss_mib": 1.4375,
+        "runs": 25
+      },
+      "statsmodels": {
+        "e2e_median_ms": 598.6730834993068,
+        "compute_median_ms": 3.7947705131955445,
+        "peak_rss_mib": 169.3125,
+        "runs": 10
+      }
+    },
+    "quarterly_lp_iv": {
+      "dataset": "data/fred_macro_lpiv.bin",
+      "silicon": {
+        "e2e_median_ms": 1.8804999999701977,
+        "compute_median_ms": 0.07995833333333334,
+        "peak_rss_mib": 1.4375,
+        "runs": 25
+      },
+      "c_o3": {
+        "e2e_median_ms": 1.8158750026486814,
+        "compute_median_ms": 0.10525,
+        "peak_rss_mib": 1.453125,
+        "runs": 25
+      },
+      "statsmodels": {
+        "e2e_median_ms": 597.9118544928497,
+        "compute_median_ms": 1.468208502046764,
+        "peak_rss_mib": 169.359375,
+        "runs": 10
+      }
+    },
+    "quarterly_lp_boot_1000": {
+      "dataset": "data/fred_macro_lp_boot.bin",
+      "silicon": {
+        "e2e_median_ms": 8.662791980896145,
+        "compute_median_ms": 5.892125,
+        "peak_rss_mib": 2.734375,
+        "runs": 15
+      },
+      "c_o3": {
+        "e2e_median_ms": 8.686084009241313,
+        "compute_median_ms": 6.741542,
+        "peak_rss_mib": 2.828125,
+        "runs": 15
+      },
+      "statsmodels": {
+        "e2e_median_ms": 642.913417017553,
+        "compute_median_ms": 38.059167010942474,
+        "peak_rss_mib": 169.28125,
+        "runs": 5
+      }
+    },
+    "daily_10k_H48_incremental": {
+      "dataset": "data/fred_daily_lp_10k.bin",
+      "silicon": {
+        "e2e_median_ms": 10.819499992066994,
+        "compute_median_ms": 8.555708333333333,
+        "peak_rss_mib": 3.515625,
+        "runs": 15
+      },
+      "c_o3": {
+        "e2e_median_ms": 17.46787500451319,
+        "compute_median_ms": 15.398375,
+        "peak_rss_mib": 3.59375,
+        "runs": 15
+      },
+      "statsmodels": {
+        "e2e_median_ms": 760.5697919789236,
+        "compute_median_ms": 138.90049999463372,
+        "peak_rss_mib": 184.8125,
+        "runs": 5
+      }
+    },
+    "daily_10k_H48_common": {
+      "dataset": "data/fred_daily_lp_10k_common.bin",
+      "silicon": {
+        "e2e_median_ms": 9.529040980851278,
+        "compute_median_ms": 7.302125,
+        "peak_rss_mib": 3.515625,
+        "runs": 15
+      },
+      "c_o3": {
+        "e2e_median_ms": 15.19416697556153,
+        "compute_median_ms": 13.116125,
+        "peak_rss_mib": 3.59375,
+        "runs": 15
+      },
+      "statsmodels": {
+        "e2e_median_ms": 734.8902499943506,
+        "compute_median_ms": 135.66608398105018,
+        "peak_rss_mib": 180.3125,
+        "runs": 5
+      }
+    },
+    "daily_10k_boot_1000": {
+      "dataset": "data/fred_daily_lp_boot.bin",
+      "silicon": {
+        "e2e_median_ms": 229.4585420168005,
+        "compute_median_ms": 226.55270833333333,
+        "peak_rss_mib": 70.890625,
+        "runs": 5
+      },
+      "c_o3": {
+        "e2e_median_ms": 227.3142090125475,
+        "compute_median_ms": 224.334375,
+        "peak_rss_mib": 71.046875,
+        "runs": 5
+      }
+    }
+  }
+}

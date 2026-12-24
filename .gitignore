@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+data/*.csv
+data/raw/
+data/*.dta
+*.log
+.DS_Store
