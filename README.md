@@ -20,7 +20,7 @@
 - **Stock & Watson (2018) External-Instrument Local Projections (`LP-IV`)** via exact-identified 2SLS $(Z_h' X_h)^{-1} Z_h' y_{+h}$ plus HAC-robust first-stage effective $F$-statistic.
 - **Newey–West Bartlett HAC standard errors** via an exact **Projected Influence-Score** algebraic reduction ($O(L N)$ instead of $O(L N K^2)$) vectorized with two 2-lane 128-bit NEON vector accumulators (`ldp q` + `fmla.2d`, 4 FP64 lanes per loop iteration), with explicit bandwidth $L$ (fixed or horizon-adaptive $L_h = h$) and finite-sample $N/(N-K)$ (`dfk`) controls.
 - **Montiel Olea & Plagborg-Møller (2021) lag-augmented inference** ($p+1$ lags with $L = 0$ Eicker–Huber–White robust SEs, matching Stata `lpirf ..., adjust vce(robust)`).
-- **Moving-Block Bootstrap** via $O(1)$ sliding-window **Block-Gram Sufficient Statistics** and a deterministic XorShift64* PRNG (`1,000` replications × `21` horizons = `21,000` local projections in `5.41 ms` on Apple M5, counting only valid non-singular draws `BOOT_VALID`).
+- **Moving-Block Bootstrap** via $O(1)$ sliding-window **Block-Gram Sufficient Statistics** and a deterministic XorShift64* PRNG (`1,000` replications × `21` horizons = `21,000` local projections in `5.17 ms` on Apple M5 Max, counting only valid non-singular draws `BOOT_VALID`).
 - **Hardened zero-`libc` runtime**: overflow-safe header/payload validation, non-finite input rejection (`NaN`/`±Inf`), checked `mmap` syscalls, non-finite-safe 17-digit FP64 output (`nan`/`inf`/`-inf` handled cleanly without hangs), and Apple Silicon hardware cycle-counter compute timing (`MRS CNTVCT_EL0` / `CNTFRQ_EL0`), all via direct XNU kernel traps (`svc #0x80`).
 
 ![Real US Macro IRF and Same-Machine Latency Benchmarks](assets/benchmark_lp.png)
@@ -32,7 +32,7 @@
 1. [Headline Benchmarks: Actual StataNow/SE 19.5 vs. Scalar-Reduction C `-O3` vs. Raw ARM64](#1-headline-benchmarks-actual-statanowse-195-vs-scalar-reduction-c--o3-vs-raw-arm64)
 2. [Algorithmic Architecture: Reassociated NEON vs. Scalar-Reduction C vs. Matched SIMD C](#2-algorithmic-architecture-reassociated-neon-vs-scalar-reduction-c-vs-matched-simd-c)
 3. [17-Digit Verification Against Actual StataNow/SE 19.5 `lpirf` & `ivlpirf`](#3-17-digit-verification-against-actual-statanowse-195-lpirf--ivlpirf)
-4. [Apple M5 Interleaved 4-Way Matrix (Raw ARM64 vs. SIMD C vs. Scalar C vs. Python)](#4-apple-m5-interleaved-4-way-matrix-raw-arm64-vs-simd-c-vs-scalar-c-vs-python)
+4. [Apple M5 Max Interleaved 4-Way Matrix & Live Fair-C Audit (Raw ARM64 vs. SIMD C vs. Scalar C vs. Python)](#4-apple-m5-max-interleaved-4-way-matrix--live-fair-c-audit-raw-arm64-vs-simd-c-vs-scalar-c-vs-python)
 5. [Inside the `16,631-Byte` Binary: Mach-O & Live NEON Disassembly](#5-inside-the-16631-byte-binary-mach-o--live-neon-disassembly)
 6. [Primary-Source Public FRED Datasets, Data Gaps & SHA-256 Provenance](#6-primary-source-public-fred-datasets-data-gaps--sha-256-provenance)
 7. [Honest Scope, Econometric & Numerical Caveats, and Where `lp-silicon` Loses](#7-honest-scope-econometric--numerical-caveats-and-where-lp-silicon-loses)
@@ -42,7 +42,7 @@
 
 ## 1. Headline Benchmarks: Actual StataNow/SE 19.5 vs. Scalar-Reduction C `-O3` vs. Raw ARM64
 
-All numbers in this table were measured head-to-head on the **exact same Apple M4 (`macOS arm64`, 16 GB RAM)** against **StataNow/SE 19.5** (`lpirf 1.0.2`, `ivlpirf 1.0.2`) and the **Scalar-Reduction C `-O3 -mcpu=native` baseline** (`baselines/c/lp_bench.c`, same high-level algorithms but strict left-to-right scalar accumulation). Compute-only and end-to-end latencies are reported separately (`benchmarks/results_stata_mm4.json`). For the head-to-head comparison against **Matched 2-Accumulator NEON SIMD C (`baselines/c/lp_bench_simd.c`)** on Apple M5—where SIMD C ties or edges raw ARM64—see [Section 4](#4-apple-m5-interleaved-4-way-matrix-raw-arm64-vs-simd-c-vs-scalar-c-vs-python).
+All numbers in this table were measured head-to-head on the **exact same Apple M4 (`macOS arm64`, 16 GB RAM)** against **StataNow/SE 19.5** (`lpirf 1.0.2`, `ivlpirf 1.0.2`) and the **Scalar-Reduction C `-O3 -mcpu=native` baseline** (`baselines/c/lp_bench.c`, same high-level algorithms but strict left-to-right scalar accumulation). Compute-only and end-to-end latencies are reported separately (`benchmarks/results_stata_mm4.json`). For the live **Apple M5 Max Fair-C audit** against **Matched 2-Accumulator NEON SIMD C (`baselines/c/lp_bench_simd.c`, `-O3 -mcpu=native`, strict IEEE-754)**—where matched NEON-C edges raw ARM64 across all 8 workloads (`0.97×` daily, `0.58×–0.90×` quarterly)—see [Section 4](#4-apple-m5-max-interleaved-4-way-matrix--live-fair-c-audit-raw-arm64-vs-simd-c-vs-scalar-c-vs-python).
 
 | Real FRED Workload (Same Apple M4 Host) | Metric | Raw ARM64 `silicon_lp` (`16.24 KiB`) | Scalar-Reduction `clang -O3` `c_lp` | Actual StataNow/SE 19.5 (`lpirf` / `ivlpirf`) | vs. Scalar-Reduction C | vs. StataNow/SE |
 |---|---|---:|---:|---:|---:|---:|
@@ -78,10 +78,10 @@ Four architectural facts govern accuracy and speed:
    Let $r_0' = e_0' (Z_h' X_h)^{-1}$ be row 0 of the inverse Gram matrix and $\psi_{t,h} = (r_0' z_t)\hat{u}_{t+h}$. Then:
    $$e_0' (Z_h' X_h)^{-1} \hat{\Omega}_{h,L} (X_h' Z_h)^{-1} e_0 = \sum_{t=0}^{N_h-1} \psi_{t,h}^2 + 2 \sum_{\ell=1}^{L_h} \left(1 - \frac{\ell}{L_h + 1}\right) \sum_{t=\ell}^{N_h-1} \psi_{t,h} \psi_{t-\ell,h}$$
    This is an **exact algebraic identity** cutting HAC work from $O(L N K^2)$ to $O(L N)$ ($324\times$ fewer operations at $K = 18$), mapping every lag $\ell = 1 \dots L_h$ onto a single dot product.
-4. **Why Raw ARM64 Beats Scalar-Reduction C (`lp_bench.c`) by `1.73×–1.94×`—and Ties Matched SIMD C (`lp_bench_simd.c`):**
-   - Disassembly of `build/c_lp` (`clang -O3 -mcpu=native`, without `-ffast-math`) shows that Clang vectorizes the multiplications (`fmul.2d`) in `dot_f64`, but must emit **8 serial scalar `fadd` instructions** per pass to respect strict IEEE-754 left-to-right associativity.
+4. **Why Raw ARM64 Beats Scalar-Reduction C (`lp_bench.c`) by `1.76×–1.94×`—and Loses Slightly to Matched Fair NEON-C (`lp_bench_simd.c`):**
+   - Disassembly of `build/c_lp` (`clang -O3 -mcpu=native`, strict IEEE-754 without `-ffast-math`) shows that Clang cannot reassociate left-to-right `s += a[i] * b[i]` reductions in `dot_f64`, emitting serial scalar `fmadd` chains.
    - `silicon_lp` breaks that ordered reduction dependency by accumulating into **two independent 2-lane 128-bit NEON vector registers** (`v0`, `v1` = 4 FP64 lanes per pass via `ldp q` + `fmla.2d`), reducing at the end via `fadd.2d` + `faddp.2d`.
-   - When C is given the exact same two NEON accumulators via `<arm_neon.h>` in **`baselines/c/lp_bench_simd.c`**, **`c_lp_simd` ties `silicon_lp` on daily scale (`6.49 ms` vs. `6.65 ms`, `0.98×`) and beats it on tiny quarterly problems (`0.034–0.089 ms` vs. `0.056–0.118 ms`) via compiler inlining**, while matching `silicon_lp` to `<= 2.2e-16` (1–2 ULPs). The `1.73×–1.94×` gap against `lp_bench.c` is therefore an **ordered-reduction / reassociation gap**, not an inherent advantage of hand-emitted assembly over vectorized C.
+   - When C is given the exact same two NEON accumulators via `<arm_neon.h>` in **`baselines/c/lp_bench_simd.c`** (`clang -O3 -mcpu=native`, strict IEEE-754, zero `-ffast-math`), **`c_lp_simd` edges `silicon_lp` on daily scale (`6.325 ms` vs. `6.545 ms`, `0.97×` on Apple M5 Max) and beats it on quarterly problems (`0.036–0.092 ms` vs. `0.057–0.119 ms`, `0.58×–0.77×`) via compiler inlining**, while matching `silicon_lp` to `<= 2.19e-16` (1–2 ULPs). The `1.76×–1.94×` gap against `lp_bench.c` is therefore strictly an **ordered-reduction / reassociation gap**, not an inherent advantage of hand-emitted assembly over vectorized C.
 
 ---
 
@@ -119,25 +119,25 @@ Four architectural facts govern accuracy and speed:
 
 ---
 
-## 4. Apple M5 Interleaved 4-Way Matrix (Raw ARM64 vs. SIMD C vs. Scalar C vs. Python)
+## 4. Apple M5 Max Interleaved 4-Way Matrix & Live Fair-C Audit (Raw ARM64 vs. SIMD C vs. Scalar C vs. Python)
 
-Measured locally on **Apple M5 (24 GB RAM)** (`benchmarks/results_m5.json`) using **round-robin interleaved runs with warmup** (`25` runs quarterly non-bootstrap, `15` runs quarterly bootstrap & daily `H=48`, `11` runs daily bootstrap; `2` warmups per native engine) and **identical compute timer boundaries** (excluding `mmap`/`calloc`/`free` across all three native binaries). Python (`baselines/python/lp_statsmodels.py`) uses `statsmodels.OLS` for LP-OLS / first-stage and custom NumPy for LP-IV and moving-block bootstrap.
+Measured live on **Apple M5 Max (36 GB unified memory, Apple clang 21.0.0 `-O3 -mcpu=native`, strict IEEE-754 — zero `-ffast-math`)** (`benchmarks/results_m5.json`) using **round-robin interleaved runs with warmup** (`25` runs quarterly non-bootstrap, `15` runs quarterly bootstrap & daily `H=48`, `11` runs daily bootstrap; `2` warmups per native engine) and **identical compute timer boundaries** (excluding `mmap`/`calloc`/`free` across all three native binaries). Python (`baselines/python/lp_statsmodels.py`) uses `statsmodels.OLS` for LP-OLS / first-stage and custom NumPy for LP-IV and moving-block bootstrap.
 
-| Workload | Raw ARM64 `silicon_lp`<br>Compute / E2E (RSS) | Matched SIMD C `c_lp_simd`<br>Compute / E2E | Scalar-Red. C `c_lp`<br>Compute / E2E | Python `statsmodels`/NumPy<br>Compute / E2E | `silicon_lp` vs. SIMD C / Scalar C / Python (Compute) |
-|---|---:|---:|---:|---:|---:|
-| **Quarterly GDP LP-OLS (Incremental)** (`T=267, H=20`) | 0.118 ms / 1.93 ms (`1.44 MiB`) | **0.089 ms** / **1.88 ms** | 0.178 ms / 1.96 ms | 4.09 ms / 592.1 ms | 0.76× · **1.52×** · **34.8×** *(306× E2E)* |
-| **Quarterly GDP LP-OLS (Common)** (`T=267, H=20`) | 0.056 ms / 1.89 ms (`1.44 MiB`) | **0.034 ms** / **1.74 ms** | 0.072 ms / 1.81 ms | 4.03 ms / 597.0 ms | 0.62× · **1.29×** · **72.0×** *(315× E2E)* |
-| **Quarterly Lag-Augmented EHW** (`T=266, K=22, L=0`) | 0.060 ms / 1.87 ms (`1.44 MiB`) | **0.038 ms** / **1.70 ms** | 0.078 ms / 1.76 ms | 3.80 ms / 610.1 ms | 0.64× · **1.30×** · **63.7×** *(327× E2E)* |
-| **Quarterly Stock–Watson LP-IV** (`T=267, K=18, F=119.5`) | 0.079 ms / 1.86 ms (`1.44 MiB`) | **0.047 ms** / **1.77 ms** | 0.104 ms / 1.84 ms | 1.46 ms / 602.9 ms | 0.60× · **1.31×** · **18.4×** *(325× E2E)* |
-| **Quarterly 1,000-Draw Bootstrap** (`21,000` LPs, `240/247` obs) | 5.411 ms / 7.44 ms (`2.73 MiB`) | **4.838 ms** / **6.72 ms** | 7.416 ms / 9.30 ms | 38.37 ms / 641.7 ms | 0.89× · **1.37×** · **7.1×** *(86.3× E2E)* |
-| **Daily Scale `H=48` Incremental** (`T=12,617, L=12`) | 8.494 ms / 10.80 ms (`3.52 MiB`) | **8.250 ms** / **10.30 ms** | 14.712 ms / 16.84 ms | 162.00 ms / 863.8 ms | 0.97× *(tie)* · **1.73×** · **19.1×** *(80.0× E2E)* |
-| **Daily Scale `H=48` Common** (`T=12,617, L=12`) | 6.647 ms / 8.97 ms (`3.52 MiB`) | **6.486 ms** / **8.65 ms** | 12.843 ms / 14.98 ms | 174.46 ms / 856.8 ms | 0.98× *(tie)* · **1.93×** · **26.2×** *(95.5× E2E)* |
-| **Daily 1,000-Draw Bootstrap** (`12,580/12,597` obs, `21k` LPs) | 298.86 ms / 303.14 ms (`70.89 MiB`) | **287.52 ms** / **291.13 ms** | 298.41 ms / 302.14 ms | 1,221.51 ms / 2,138.6 ms | 0.96× · 1.00× *(tie)* · **4.1×** *(7.1× E2E)* |
+| Workload | Raw ARM64 `silicon_lp`<br>Compute / E2E (RSS) | Fair NEON-C `c_lp_simd`<br>Compute / E2E | Scalar-Red. C `c_lp`<br>Compute / E2E | Python `statsmodels`/NumPy<br>Compute / E2E | Live Fair-C / ARM64 Ratio<br>(`c_lp_simd` · `c_lp` · `py`) | FP64 Parity (`silicon_lp` vs. `c_lp_simd`)<br>`max_abs` / `max_rel` |
+|---|---:|---:|---:|---:|---:|---:|
+| **Quarterly GDP LP-OLS (Incremental)** (`T=267, H=20`) | 0.119 ms / 2.76 ms (`1.61 MiB`) | **0.092 ms** / **2.41 ms** | 0.180 ms / 2.51 ms | 3.80 ms / 644.6 ms | **0.77×** · 1.52× · 32.0× *(234× E2E)* | `5.55e-17` / `1.89e-16` |
+| **Quarterly GDP LP-OLS (Common)** (`T=267, H=20`) | 0.057 ms / 2.15 ms (`1.61 MiB`) | **0.036 ms** / **2.06 ms** | 0.074 ms / 2.17 ms | 3.78 ms / 637.3 ms | **0.62×** · 1.29× · 66.0× *(297× E2E)* | `1.11e-16` / `1.52e-16` |
+| **Quarterly Lag-Augmented EHW** (`T=266, K=22, L=0`) | 0.057 ms / 2.02 ms (`1.61 MiB`) | **0.037 ms** / **1.92 ms** | 0.075 ms / 2.04 ms | 3.82 ms / 623.1 ms | **0.64×** · 1.30× · 66.7× *(308× E2E)* | `1.11e-16` / `2.19e-16` |
+| **Quarterly Stock–Watson LP-IV** (`T=267, K=18, F=119.5`) | 0.080 ms / 2.10 ms (`1.61 MiB`) | **0.046 ms** / **2.09 ms** | 0.105 ms / 2.18 ms | 1.40 ms / 605.6 ms | **0.58×** · 1.32× · 17.4× *(288× E2E)* | `1.11e-16` / `1.96e-16` |
+| **Quarterly 1,000-Draw Bootstrap** (`21,000` LPs, `240/247` obs) | 5.173 ms / 7.37 ms (`2.91 MiB`) | **4.672 ms** / **6.92 ms** | 7.132 ms / 9.22 ms | 38.93 ms / 653.4 ms | **0.90×** · 1.38× · 7.5× *(88.7× E2E)* | `1.11e-16` / `1.99e-16` |
+| **Daily Scale `H=48` Incremental** (`T=12,617, L=12`) | 8.335 ms / 10.96 ms (`3.69 MiB`) | **8.091 ms** / **10.64 ms** | 14.669 ms / 17.13 ms | 137.80 ms / 788.2 ms | **0.97×** · 1.76× · 16.5× *(71.9× E2E)* | `1.11e-16` / `2.14e-16` |
+| **Daily Scale `H=48` Common** *(Primary)* (`T=12,617, L=12`) | 6.545 ms / 9.57 ms (`3.69 MiB`) | **6.325 ms** / **9.10 ms** | 12.587 ms / 15.37 ms | 138.23 ms / 828.6 ms | **0.97×** *(0.966×)* · 1.92× · 21.1× *(86.6× E2E)* | `1.11e-16` / `2.16e-16` |
+| **Daily 1,000-Draw Bootstrap** (`12,580/12,597` obs, `21k` LPs) | 227.11 ms / 230.69 ms (`71.06 MiB`) | **217.90 ms** / **221.51 ms** | 224.07 ms / 228.47 ms | 737.73 ms / 1,400.5 ms | **0.96×** · 0.99× · 3.2× *(6.1× E2E)* | `1.55e-15` / `7.00e-14` |
 
-> **Honest M5 Takeaways:**
-> - **SIMD C ties or wins every workload:** When `clang -O3` gets the exact same two NEON accumulators (`c_lp_simd`), it ties `silicon_lp` on daily `H=48` (`6.49 ms` vs. `6.65 ms`, `0.98×`; `8.25 ms` vs. `8.49 ms`, `0.97×`) and outperforms `silicon_lp` on quarterly workloads (`0.60×–0.89×` compute) because Clang inlines small-`K` `dot_f64_neon` and `axpy_f64_neon` calls rather than issuing `bl` subroutine calls.
-> - **Quarterly M5 end-to-end losses:** On Apple M5, `c_lp_simd` wins end-to-end on all 4 quarterly non-bootstrap workloads (`1.70–1.88 ms` vs. `1.86–1.93 ms`), and even Scalar-Reduction `c_lp` edges `silicon_lp` end-to-end on 3 of 4 (`1.76–1.84 ms` vs. `1.86–1.89 ms`).
-> - **Daily 1,000-draw bootstrap variance:** Across 11 interleaved runs, the `70.9 MiB` daily bootstrap exhibits wide run-to-run dispersion (compute IQR `60.7–99.9 ms`), with all three native binaries clustered around `288–299 ms` and beating Python NumPy (`1,221.5 ms` compute / `2,138.6 ms` E2E) by `4.1×` compute (`7.1×` E2E).
+> **Honest Apple M5 Max Fair-C Audit Takeaways:**
+> - **Fair NEON-C (`c_lp_simd`) wins all 8 workloads (compute & E2E):** `baselines/c/lp_bench_simd.c` is already a genuinely fair, strict IEEE-754 `-O3 -mcpu=native` baseline matching `silicon_lp`'s exact 2-accumulator NEON (`float64x2_t`) reduction tree to 1–2 ULPs (`max_abs <= 1.11e-16`, `max_rel <= 2.19e-16` on all non-daily-boot workloads). Live on Apple M5 Max it edges `silicon_lp` on daily `H=48` (`6.325 ms` vs. `6.545 ms`, **`0.966×`**; `8.091 ms` vs. `8.335 ms`, **`0.971×`**) and beats it comfortably on quarterly workloads (`0.58×–0.90×` compute) because Clang inlines small-`K` `dot_f64_neon` and `axpy_f64_neon` calls rather than issuing `bl` subroutine calls.
+> - **Root-cause note on why the prior summary cited `1.94×`:** The previous headline/summary verdict cited `c_lp` (`baselines/c/lp_bench.c`, `13.94 ms` M4 / `12.587 ms` M5 Max, `1.92×–1.94×`), whose plain scalar reduction loop cannot be reassociated by Clang under strict IEEE-754 without explicit NEON accumulators. Comparing against the repo's matched Fair NEON-C baseline (`c_lp_simd`) brings the honest live M5 Max ratio from `1.94×` to **`0.966×` (`0.97×`)**.
+> - **Daily 1,000-draw bootstrap:** Across 11 interleaved M5 Max runs (`71.1 MiB` RSS, tight IQR `3.97–16.10 ms`), all three native binaries cluster within ~4% (`217.9–227.1 ms`), with `c_lp_simd` fastest (`0.96×`) and `3.2×` faster compute (`6.1×` E2E) than Python NumPy (`737.7 ms` compute / `1,400.5 ms` E2E).
 
 ---
 
@@ -213,16 +213,16 @@ All datasets are built from the Federal Reserve Bank of St. Louis's public CSV e
   - **17-digit formatter rounding:** `_print_f64_17` normalizes magnitudes via repeated `1e16` and `10.0` scaling rather than Ryu/Dragonbox; values agree to 15–16+ significant digits, though the final printed digit is not guaranteed correctly rounded to 0.5 ULP.
   - **Python baseline composition:** `baselines/python/lp_statsmodels.py` uses `statsmodels.OLS` for LP-OLS and LP-IV first stage, and custom NumPy (`np.linalg.inv` / `np.linalg.solve`) for 2SLS LP-IV and moving-block bootstrap.
 - **Where `lp-silicon` Loses or Ties:**
-  - **Equivalently vectorized C (`c_lp_simd`):** Ties `silicon_lp` on daily `H=48` (`0.97×–0.98×`) and beats `silicon_lp` on quarterly non-bootstrap (`0.60×–0.76×` compute) and quarterly bootstrap (`0.89×`) because Clang inlines small-`K` NEON loops.
-  - **Small quarterly end-to-end runs on Apple M5:** Process startup (`~1.7–1.9 ms`) dominates, and both `c_lp_simd` (`1.70–1.88 ms`) and Scalar-Reduction `c_lp` (on 3 of 4 workloads: `1.76–1.84 ms`) finish slightly faster end-to-end than `silicon_lp` (`1.86–1.93 ms`).
-  - **Large daily bootstrap (`daily_10k_boot_1000`, `70.9 MiB`):** All three native binaries cluster within ~4% (`287.5–298.9 ms` median, high run-to-run IQR `61–100 ms`).
+  - **Equivalently vectorized Fair NEON-C (`c_lp_simd`):** Edges `silicon_lp` on daily `H=48` (`0.97×` compute / `0.95×–0.97×` E2E on Apple M5 Max) and beats `silicon_lp` on quarterly non-bootstrap (`0.58×–0.77×` compute) and quarterly bootstrap (`0.90×`) because Clang inlines small-`K` NEON loops.
+  - **Small quarterly end-to-end runs on Apple M5 Max:** Process startup (`~1.9–2.8 ms`) dominates, and `c_lp_simd` finishes faster end-to-end on all 4 quarterly non-bootstrap workloads (`1.92–2.41 ms` vs. `2.02–2.76 ms`).
+  - **Large daily bootstrap (`daily_10k_boot_1000`, `71.1 MiB`):** All three native binaries cluster within ~4% (`217.9–227.1 ms` median, IQR `4.0–16.1 ms` on M5 Max), with `c_lp_simd` fastest (`0.96×`).
 
 ---
 
 ## 8. Reproduce Everything Locally
 
 ```bash
-# 1. Run all 6 local verification gates (emit silicon_lp, compile c_lp & c_lp_simd, ruff, pytest, SHA-256 manifest):
+# 1. Run all 7 local verification gates (emit silicon_lp, compile c_lp & c_lp_simd, ruff, pytest, SHA-256 manifest, live Fair-C parity & 5-rep receipt):
 bash scripts/verify.sh
 
 # 2. Run the standalone 16.24 KiB raw ARM64 binary directly on real FRED data:
@@ -251,12 +251,12 @@ uv run --with numpy,matplotlib python3 benchmarks/plot_benchmark.py
 
 ## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
 
-> **Empirical Verdict (lp-silicon):** **Pragmatic choice in production is Rust / C with explicit NEON intrinsics (`1.94×` vs plain `-O3` C without manual intrinsics).** Beats scalar-reduction C -O3 by 1.94× and Stata lpirf by 940× (6,234× LP-IV); explicit <arm_neon.h> C/Rust would match the 1.94× SIMD Gram speedup with full portability.
+> **Empirical Verdict (lp-silicon — Live Apple M5 Max Fair-C Audit):** **Pragmatic choice in production is Rust / C with explicit NEON intrinsics (`0.97×` vs. Fair Matched `-O3 -mcpu=native` NEON-C `c_lp_simd`).** On the primary Daily FRED `H=48` common-sample workload (`T=12,617`, `K=18`, HAC `L=12`), Fair Matched 2-Accumulator NEON-C (`baselines/c/lp_bench_simd.c`, strict IEEE-754, zero `-ffast-math`) runs in **`6.325 ms`** vs. **`6.545 ms`** for Raw ARM64 (**`0.966×`**, Fair-C wins by `3.4%`, FP64 parity `max_abs = 1.11e-16` / `max_rel = 2.16e-16`), and beats Raw ARM64 across all 8 workloads (`0.58×–0.97×` compute). The `1.92×` (M5 Max) / `1.94×` (M4) speedup over scalar-reduction `-O3 -mcpu=native` C (`lp_bench.c`, `12.587 ms` M5 Max / `13.94 ms` M4) comes strictly from IEEE-754 forbidding Clang from reassociating left-to-right scalar dot reductions without explicit NEON accumulators; both native NEON binaries beat StataNow/SE 19.5 `lpirf` by `940×` (`6,234×` LP-IV) on M4.
 
-| Comparison Dimension | Raw ARM64+NEON (this binary) | Plain `-O3 -mcpu=native` C (no manual intrinsics) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
+| Comparison Dimension | Raw ARM64+NEON (this binary) | Fair Matched NEON-C (`-O3 -mcpu=native`, `lp_bench_simd.c`) | Scalar-Reduction C (`-O3 -mcpu=native`, `lp_bench.c`) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Workload** (`Daily FRED LP-OLS (T=12,617, H=48, HAC L=12)`) | **`7.18 ms`** (`1.00×`) | `13.94 ms (scalar-red -O3 C)` (**`1.94×`**) | `13.94 ms` (`1.94×`) | 6,751.0 ms (Stata lpirf) (`940.0×` vs StataNow 19.5 lpirf (6,234× LP-IV)) |
-| **Binary Footprint & Imports** | **`16,631 B`**, `53` NEON/Q ops, **`0` libc/libm imports** | `34,312 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
-| **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
+| **Primary Workload** (`Daily FRED LP-OLS Common, T=12,617, H=48, HAC L=12`, Apple M5 Max) | **`6.545 ms`** (`1.00×`) *(M4: `7.18 ms`)* | **`6.325 ms`** (**`0.97×`**, Fair-C wins; parity `max_abs=1.11e-16`, `max_rel=2.16e-16`) | `12.587 ms` (`1.92×`, M5 Max) *(M4: `13.94 ms`, `1.94×`)* | `138.23 ms` Python `statsmodels` (`21.1×`, M5 Max); `6,751.0 ms` StataNow/SE 19.5 `lpirf` (`940×`, M4) |
+| **Binary Footprint & Imports** | **`16,631 B`**, `53` NEON/Q ops, **`0` libc/libm imports** | `34,312 B` (`clang`/LLVM + `<arm_neon.h>`; same backend as `rustc`) | `34,248 B` (`clang`/LLVM, `libm`) | Runtime + packages (`160+ MiB`) |
+| **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64` via SIMD abstraction), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
 
 *Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.

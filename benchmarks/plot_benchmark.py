@@ -4,7 +4,7 @@ Panel A (Top-Left): Real US Real GDP Growth (400*dln GDPC1) reduced-form LP-OLS 
                     +100 bp Federal Funds innovation (1959Q1-2026Q3, h=0..20, non-causal)
 Panel B (Top-Right): Real US CPI Inflation (400*dln CPIAUCSL) reduced-form LP-OLS response to
                      +100 bp Federal Funds innovation (1959Q1-2026Q3, h=0..20, non-causal)
-Panel C (Bottom-Left): Same-Machine Apple M5 4-Way Compute Latency (Log Scale, ms):
+Panel C (Bottom-Left): Same-Machine Apple M5 Max 4-Way Compute Latency (Log Scale, ms):
                        Raw ARM64 vs. Matched 2-Accumulator NEON SIMD C vs. Scalar-Reduction C
                        vs. Python statsmodels / NumPy (all from benchmarks/results_m5.json)
 Panel D (Bottom-Right): Same-Machine Apple M4 3-Way Compute Latency (Log Scale, ms):
@@ -212,14 +212,19 @@ def main() -> None:
     b3_3 = ax3.bar(x3 + 0.5 * bw3, m5_scal, width=bw3, color=c_c, label="Scalar-Reduction C -O3")
     b3_4 = ax3.bar(x3 + 1.5 * bw3, m5_py, width=bw3, color=c_py, label="Python statsmodels/NumPy")
 
+    m5_host = m5.get("host", "Apple Silicon")
+    daily_common = w5["daily_10k_H48_common"]
+    simd_ratio = daily_common["c_simd"]["compute_median_ms"] / daily_common["silicon"]["compute_median_ms"]
+    scal_ratio = daily_common["c_o3"]["compute_median_ms"] / daily_common["silicon"]["compute_median_ms"]
+
     ax3.set_yscale("log")
     ax3.set_ylim(0.014, 2400)
     ax3.set_xticks(x3)
     ax3.set_xticklabels([lbl for lbl, _ in m5_keys], fontsize=8.3, fontweight="bold")
     ax3.set_ylabel("Compute-Only Latency (ms, log scale)", fontsize=9.0, fontweight="bold")
     ax3.set_title(
-        "C. Same-Machine Apple M5 (Interleaved, Compute-Only, ms)\n"
-        "Raw ARM64 Ties Matched SIMD C (~0.98× Daily) & Beats Scalar C (1.93×)",
+        f"C. Same-Machine {m5_host} (Interleaved, Compute-Only, ms)\n"
+        f"Matched Fair SIMD C Edges Raw ARM64 ({simd_ratio:.2f}× Daily) vs. Scalar C ({scal_ratio:.2f}×)",
         fontsize=9.5,
         fontweight="bold",
         color="#0F172A",
